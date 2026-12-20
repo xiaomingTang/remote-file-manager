@@ -1,6 +1,10 @@
-import { REMOTE_FILE_MANAGER_TRASH_ROOT } from "../constants";
 import { IRemoteConnector, RemoteNode } from "../types";
-import { dirname, resolveTrashPath } from "../utils";
+import {
+  dirname,
+  isPermissionDeniedError,
+  joinPath,
+  resolveTrashPath,
+} from "../utils";
 
 export interface TrashMovedItem {
   connector: IRemoteConnector;
@@ -8,20 +12,34 @@ export interface TrashMovedItem {
   trashPath: string;
 }
 
+export interface TrashMoveResult {
+  movedItems: TrashMovedItem[];
+  permanentlyDeletedNodes: RemoteNode[];
+  cancelled: boolean;
+}
+
 export class TrashManager {
   private lastTrashTimestamp = 0;
   private lastDeleteAt: number | undefined;
-  private readonly trashConnectors = new Map<string, IRemoteConnector>();
+  private readonly trashRoots = new Map<
+    string,
+    { connector: IRemoteConnector; roots: Set<string> }
+  >();
 
   async moveItemsToTrash(
     nodes: RemoteNode[],
     resolveConnector: (node: RemoteNode) => Promise<IRemoteConnector>,
-  ): Promise<TrashMovedItem[]> {
+    confirmPermanentDelete?: (nodes: RemoteNode[]) => Promise<boolean>,
+  ): Promise<TrashMoveResult> {
     const items = nodes.filter((node) =>
       ["file", "directory"].includes(node.type),
     );
     if (items.length === 0) {
-      return [];
+      return {
+        movedItems: [],
+        permanentlyDeletedNodes: [],
+        cancelled: false,
+      };
     }
 
     const currentDeleteAt = Date.now();
@@ -43,13 +61,30 @@ export class TrashManager {
     );
 
     const connectors = new Map<string, IRemoteConnector>();
+    const trashRoots = new Map<string, string>();
     for (const node of roots) {
       const connector = await resolveConnector(node);
       connectors.set(node.connectionId, connector);
-      this.trashConnectors.set(node.connectionId, connector);
+      if (!trashRoots.has(node.connectionId)) {
+        const temporaryDirectory = await connector.getTemporaryDirectory();
+        if (!temporaryDirectory) {
+          throw new Error(
+            `The temporary directory for connection "${node.connectionId}" is unavailable.`,
+          );
+        }
+        trashRoots.set(
+          node.connectionId,
+          joinPath(temporaryDirectory, "remote-file-manager-trash"),
+        );
+      }
     }
 
     const movedItems: TrashMovedItem[] = [];
+    const permissionDeniedItems: {
+      connector: IRemoteConnector;
+      node: RemoteNode;
+      error: unknown;
+    }[] = [];
     for (const node of roots) {
       const connector = connectors.get(node.connectionId);
       if (!connector) {
@@ -60,12 +95,48 @@ export class TrashManager {
         Date.now(),
         this.lastTrashTimestamp + 1,
       );
-      const trashPath = resolveTrashPath(node.path, this.lastTrashTimestamp);
-      await connector.movePath(node.path, trashPath);
-      movedItems.push({ connector, node, trashPath });
+      const trashRoot = trashRoots.get(node.connectionId);
+      if (!trashRoot) {
+        continue;
+      }
+      const trashPath = resolveTrashPath(
+        node.path,
+        this.lastTrashTimestamp,
+        trashRoot,
+      );
+      try {
+        await connector.movePath(node.path, trashPath);
+        movedItems.push({ connector, node, trashPath });
+        this.recordTrashRoot(node.connectionId, connector, trashRoot);
+      } catch (error) {
+        if (!isPermissionDeniedError(error)) {
+          throw error;
+        }
+        permissionDeniedItems.push({ connector, node, error });
+      }
     }
 
-    return movedItems;
+    const permanentlyDeletedNodes: RemoteNode[] = [];
+    let cancelled = false;
+    if (permissionDeniedItems.length > 0) {
+      if (!confirmPermanentDelete) {
+        throw permissionDeniedItems[0].error;
+      }
+      if (
+        await confirmPermanentDelete(
+          permissionDeniedItems.map(({ node }) => node),
+        )
+      ) {
+        for (const { connector, node } of permissionDeniedItems) {
+          await connector.deletePath(node.path);
+          permanentlyDeletedNodes.push(node);
+        }
+      } else {
+        cancelled = true;
+      }
+    }
+
+    return { movedItems, permanentlyDeletedNodes, cancelled };
   }
 
   async restoreItems(items: TrashMovedItem[]): Promise<void> {
@@ -89,9 +160,24 @@ export class TrashManager {
   }
 
   private async cleanupTrashRoots(): Promise<void> {
-    for (const connector of this.trashConnectors.values()) {
-      await connector.deletePath(REMOTE_FILE_MANAGER_TRASH_ROOT);
+    for (const { connector, roots } of this.trashRoots.values()) {
+      for (const root of roots) {
+        await connector.deletePath(root);
+      }
     }
-    this.trashConnectors.clear();
+    this.trashRoots.clear();
+  }
+
+  private recordTrashRoot(
+    connectionId: string,
+    connector: IRemoteConnector,
+    root: string,
+  ): void {
+    let entry = this.trashRoots.get(connectionId);
+    if (!entry) {
+      entry = { connector, roots: new Set() };
+      this.trashRoots.set(connectionId, entry);
+    }
+    entry.roots.add(root);
   }
 }

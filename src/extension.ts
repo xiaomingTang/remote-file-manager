@@ -491,22 +491,58 @@ export function activate(context: vscode.ExtensionContext): void {
     }
 
     try {
-      const movedItems = await trashManager.moveItemsToTrash(items, (node) =>
-        fileOperations.getConnector(node.connectionId),
-      );
-      if (movedItems.length === 0) {
+      const { movedItems, permanentlyDeletedNodes, cancelled } =
+        await trashManager.moveItemsToTrash(
+          items,
+          (node) => fileOperations.getConnector(node.connectionId),
+          async (permissionDeniedNodes) =>
+            (await vscode.window.showWarningMessage(
+              `${permissionDeniedNodes.length} 个项目无法移动到回收站，是否永久删除？`,
+              { modal: true },
+              "永久删除",
+              "取消",
+            )) === "永久删除",
+        );
+      const deletedNodes = [
+        ...movedItems.map((item) => item.node),
+        ...permanentlyDeletedNodes,
+      ];
+      if (deletedNodes.length === 0) {
         return;
       }
 
-      for (const item of movedItems) {
+      for (const node of deletedNodes) {
         fileSystemProvider.notifyDeleted(
-          toVirtualUri(item.node.connectionId, item.node.path),
+          toVirtualUri(node.connectionId, node.path),
         );
       }
       await treeProvider.refresh();
 
+      const deletedPermanentlyOnly = movedItems.length === 0;
+      const summaryParts = [
+        withItemNames(
+          `${deletedPermanentlyOnly ? "Permanently deleted" : "Deleted"} ${deletedNodes.length} item(s)`,
+          deletedNodes,
+        ),
+      ];
+      if (permanentlyDeletedNodes.length > 0 && movedItems.length > 0) {
+        summaryParts.push(
+          `${permanentlyDeletedNodes.length} item(s) were permanently deleted`,
+        );
+      }
+      if (cancelled) {
+        summaryParts.push(
+          "Deletion cancelled; remaining items were not deleted",
+        );
+      }
+      const deletionSummary = `${summaryParts.join(". ")}.`;
+      if (movedItems.length === 0) {
+        void vscode.window.showInformationMessage(deletionSummary);
+        return;
+      }
+
       const action = await vscode.window.showInformationMessage(
-        `${withItemNames(`Deleted ${items.length} item(s)`, items)}.`,
+        deletionSummary,
         "Undo",
       );
       if (action === "Undo") {

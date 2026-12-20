@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import { IRemoteConnector, RemoteNode } from "../types";
+import { isPermissionDeniedError } from "../utils";
 
 function isSqliteFile(node: RemoteNode): boolean {
   return node.type === "file" && node.label.toLowerCase().endsWith(".db");
@@ -28,7 +29,10 @@ export async function prepareSqlitePreview(
       const sidecarPath = `${node.path}${suffix}`;
       try {
         await connector.statPath(sidecarPath);
-      } catch {
+      } catch (error) {
+        if (isPermissionDeniedError(error)) {
+          throw error;
+        }
         continue;
       }
       await connector.downloadPath(

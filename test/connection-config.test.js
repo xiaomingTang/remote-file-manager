@@ -13,7 +13,9 @@ const originalLoad = Module._load;
 Module._load = function patchedLoad(request, parent, isMain) {
   if (
     request === "./search.ejs" &&
-    parent?.filename?.endsWith("/dist/services/search.js")
+    parent?.filename &&
+    path.resolve(parent.filename) ===
+      path.resolve(__dirname, "..", "dist", "services", "search.js")
   ) {
     return "";
   }
@@ -134,6 +136,7 @@ const {
   canDropIntoTarget,
   formatItemNames,
   formatItemNameSummary,
+  isPermissionDeniedError,
   resolveDropTargetPath,
   resolvePasteTargetPath,
   resolveTrashPath,
@@ -284,11 +287,11 @@ test("remote file deletions fire a deleted change event for open editors", async
 
 test("trash paths isolate same-named files in timestamp directories", () => {
   assert.equal(
-    resolveTrashPath("/a/a.txt", 1000),
+    resolveTrashPath("/a/a.txt", 1000, "/tmp/remote-file-manager-trash"),
     "/tmp/remote-file-manager-trash/1000/a.txt",
   );
   assert.equal(
-    resolveTrashPath("/b/a.txt", 1001),
+    resolveTrashPath("/b/a.txt", 1001, "/tmp/remote-file-manager-trash"),
     "/tmp/remote-file-manager-trash/1001/a.txt",
   );
 });
@@ -307,6 +310,7 @@ test("trash manager cleans up old trash roots before a later delete batch", asyn
       movePath: async (sourcePath, targetPath) => {
         moveCalls.push(["c1", sourcePath, targetPath]);
       },
+      getTemporaryDirectory: async () => "/tmp",
       deletePath: async (remotePath) => {
         deleteCalls.push(["c1", remotePath]);
       },
@@ -315,6 +319,7 @@ test("trash manager cleans up old trash roots before a later delete batch", asyn
       movePath: async (sourcePath, targetPath) => {
         moveCalls.push(["c2", sourcePath, targetPath]);
       },
+      getTemporaryDirectory: async () => "/tmp",
       deletePath: async (remotePath) => {
         deleteCalls.push(["c2", remotePath]);
       },
@@ -351,11 +356,11 @@ test("trash manager cleans up old trash roots before a later delete batch", asyn
     );
 
     assert.equal(
-      firstBatch[0].trashPath,
+      firstBatch.movedItems[0].trashPath,
       "/tmp/remote-file-manager-trash/100000/a.txt",
     );
     assert.equal(
-      secondBatch[0].trashPath,
+      secondBatch.movedItems[0].trashPath,
       "/tmp/remote-file-manager-trash/280001/b.txt",
     );
     assert.deepEqual(deleteCalls, [["c1", "/tmp/remote-file-manager-trash"]]);
@@ -366,6 +371,94 @@ test("trash manager cleans up old trash roots before a later delete batch", asyn
   } finally {
     Date.now = originalNow;
   }
+});
+
+test("trash manager offers permanent deletion when moving to trash is denied", async () => {
+  const calls = [];
+  const nodes = ["a.txt", "b.txt"].map((name) => ({
+    connectionId: "c1",
+    label: name,
+    path: `/workspace/${name}`,
+    type: "file",
+  }));
+  let promptCount = 0;
+  let promptedNodes;
+  const connector = {
+    movePath: async () => {
+      throw new Error(
+        "mv: cannot move '/workspace/a.txt': Permission denied",
+      );
+    },
+    getTemporaryDirectory: async () => "/tmp",
+    deletePath: async (targetPath) => calls.push(targetPath),
+  };
+  const manager = new TrashManager();
+  const result = await manager.moveItemsToTrash(
+    nodes,
+    async () => connector,
+    async (deniedNodes) => {
+      promptCount += 1;
+      promptedNodes = deniedNodes;
+      return true;
+    },
+  );
+
+  assert.equal(promptCount, 1);
+  assert.deepEqual(promptedNodes, nodes);
+  assert.deepEqual(
+    calls,
+    nodes.map((node) => node.path),
+  );
+  assert.deepEqual(result, {
+    movedItems: [],
+    permanentlyDeletedNodes: nodes,
+    cancelled: false,
+  });
+});
+
+test("trash manager uses remote TMPDIR as the trash directory", async () => {
+  const moveCalls = [];
+  const node = {
+    connectionId: "c1",
+    label: "a.txt",
+    path: "/workspace/a.txt",
+    type: "file",
+  };
+  const connector = {
+    movePath: async (sourcePath, targetPath) => {
+      moveCalls.push([sourcePath, targetPath]);
+    },
+    getTemporaryDirectory: async () => "/run/user/1000",
+    deletePath: async () => undefined,
+  };
+  const manager = new TrashManager();
+  const originalNow = Date.now;
+  try {
+    Date.now = () => 1000;
+    const result = await manager.moveItemsToTrash(
+      [node],
+      async () => connector,
+    );
+
+    assert.deepEqual(moveCalls, [
+      [node.path, "/run/user/1000/remote-file-manager-trash/1000/a.txt"],
+    ]);
+    assert.equal(
+      result.movedItems[0].trashPath,
+      "/run/user/1000/remote-file-manager-trash/1000/a.txt",
+    );
+    assert.deepEqual(result.permanentlyDeletedNodes, []);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("permission detection excludes SSH authentication failures", () => {
+  assert.equal(isPermissionDeniedError(new Error("EACCES")), true);
+  assert.equal(
+    isPermissionDeniedError(new Error("Permission denied (publickey).")),
+    false,
+  );
 });
 
 test("connection validation reads configuration once", async () => {

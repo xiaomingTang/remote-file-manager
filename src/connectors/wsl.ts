@@ -240,6 +240,11 @@ printf '\\t%s' "$link_target"`,
     return Number(String(result.stdout).trim()) || 0;
   }
 
+  async getTemporaryDirectory(): Promise<string> {
+    const result = await this.execLinux(`printf '%s' "\${TMPDIR:-/tmp}"`);
+    return String(result.stdout).trim();
+  }
+
   async readFile(path: string): Promise<Uint8Array> {
     const result = await this.execLinux(`cat ${quoteShellArgument(path)}`, {
       encoding: "buffer",

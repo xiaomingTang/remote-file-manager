@@ -2,6 +2,7 @@ import { ConnectionManager } from "../config";
 import { CustomError } from "../error/custom-error";
 import { IRemoteConnector } from "../types";
 import { copyPathAcrossConnections } from "./transfer";
+import { isPermissionDeniedError } from "../utils";
 
 export interface RemotePath {
   connectionId: string;
@@ -109,7 +110,10 @@ export class RemoteFileOperations {
     try {
       await connector.statPath(path);
       return true;
-    } catch {
+    } catch (error) {
+      if (isPermissionDeniedError(error)) {
+        throw error;
+      }
       return false;
     }
   }

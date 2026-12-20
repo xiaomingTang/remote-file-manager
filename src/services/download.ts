@@ -3,13 +3,16 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { IRemoteConnector, RemoteNode } from "../types";
 import { CustomError } from "../error/custom-error";
-import { withItemNames } from "../utils";
+import { isPermissionDeniedError, withItemNames } from "../utils";
 
 async function exists(target: string): Promise<boolean> {
   try {
     await fs.stat(target);
     return true;
-  } catch {
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw error;
+    }
     return false;
   }
 }

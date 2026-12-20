@@ -1,7 +1,6 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { CustomError } from "./error/custom-error";
-import { REMOTE_FILE_MANAGER_TRASH_ROOT } from "./constants";
 
 export const execFileAsync = promisify(execFile);
 
@@ -154,9 +153,10 @@ export function buildFindExcludeExpression(
 export function resolveTrashPath(
   remotePath: string,
   timestamp: number,
+  trashRoot: string,
 ): string {
   return joinPath(
-    joinPath(REMOTE_FILE_MANAGER_TRASH_ROOT, String(timestamp)),
+    joinPath(trashRoot, String(timestamp)),
     basename(remotePath),
   );
 }
@@ -168,6 +168,34 @@ export function shouldCleanupTrash(
 ): boolean {
   return (
     lastDeleteAt !== undefined && currentDeleteAt - lastDeleteAt > maxAgeMs
+  );
+}
+
+export function isPermissionDeniedError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+
+  const errorWithDetails = error as {
+    code?: unknown;
+    message?: unknown;
+    stderr?: unknown;
+  };
+  if (errorWithDetails.code === "EACCES" || errorWithDetails.code === "EPERM") {
+    return true;
+  }
+
+  const details = [errorWithDetails.message, errorWithDetails.stderr]
+    .map((value) =>
+      Buffer.isBuffer(value) ? value.toString("utf8") : String(value || ""),
+    )
+    .join("\n");
+  if (/Permission denied \(publickey|Authentication failed/i.test(details)) {
+    return false;
+  }
+
+  return /permission denied|operation not permitted|\bEACCES\b|\bEPERM\b/i.test(
+    details,
   );
 }
 

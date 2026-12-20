@@ -218,6 +218,21 @@ printf '\t%s' "$link_target"`,
     return Number(String(result.stdout).trim()) || 0;
   }
 
+  async getTemporaryDirectory(): Promise<string> {
+    const result = await execFileAsync(
+      "docker",
+      [
+        "exec",
+        this.container,
+        "sh",
+        "-lc",
+        `printf '%s' "\${TMPDIR:-/tmp}"`,
+      ],
+      { maxBuffer: 1024 * 1024 },
+    );
+    return String(result.stdout).trim();
+  }
+
   async readFile(path: string): Promise<Uint8Array> {
     const result = await execFileAsync(
       "docker",

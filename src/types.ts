@@ -141,6 +141,7 @@ export interface IRemoteConnector {
   searchFiles(options: RemoteSearchOptions): Promise<RemoteSearchResult[]>;
   statPath(path: string): Promise<RemoteStat>;
   getDirectorySize(path: string): Promise<number>;
+  getTemporaryDirectory(): Promise<string>;
   readFile(path: string): Promise<Uint8Array>;
   downloadPath(
     remotePath: string,
