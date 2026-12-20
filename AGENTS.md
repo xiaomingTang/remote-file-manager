@@ -101,4 +101,6 @@ For extension behavior, launch the extension in the VS Code Extension Developmen
 
 ## Release
 
-Create a tag whose version matches `package.json`, such as `v0.1.2`. GitHub Actions packages the extension, publishes the VSIX to the Visual Studio Marketplace, and attaches it to a GitHub Release. Publishing requires the repository secret `VSCE_PAT`.
+Configure Visual Studio Marketplace Trusted Publishing for the `xiaomingTang/remote-file-manager` repository and `.github/workflows/release-vsix.yml` workflow. The release workflow uses GitHub Actions OIDC to publish the VSIX, so it requires `id-token: write` permission and `@vscode/vsce` 4.0.0 or later; no `VSCE_PAT` secret is needed.
+
+Create a tag whose version matches `package.json`, such as `v0.1.2`. GitHub Actions packages the extension, publishes the VSIX to the Visual Studio Marketplace, and attaches it to a GitHub Release.

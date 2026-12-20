@@ -31,9 +31,9 @@ Multiline paste is inserted as one space-separated command line and is not submi
 
 ## Release
 
-Create a tag whose version matches the release, for example `v0.1.2`. GitHub Actions will package that version, publish the VSIX to the Visual Studio Marketplace, and attach it to a GitHub Release.
+Configure [Trusted Publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#publish-with-github-actions-and-trusted-publishing) for the `xiaomingTang/remote-file-manager` repository and the `.github/workflows/release-vsix.yml` workflow in the `xiaoming110` Marketplace publisher.
 
-Before creating the tag, add a Visual Studio Marketplace Personal Access Token as the repository secret `VSCE_PAT`.
+Create a tag whose version matches the release, for example `v0.1.2`. GitHub Actions will package that version, publish the VSIX to the Visual Studio Marketplace using OIDC, and attach it to a GitHub Release.
 
 See [CHANGELOG.md](./CHANGELOG.md) for the release history.
 
